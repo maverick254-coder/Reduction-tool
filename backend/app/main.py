@@ -7,6 +7,7 @@ import asyncio
 
 from fastapi import FastAPI, File, UploadFile, HTTPException, BackgroundTasks
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from PIL import Image, ImageFilter, ImageDraw
@@ -37,6 +38,47 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Serve Storage
+app.mount("/download", StaticFiles(directory=STORAGE_DIR), name="storage")
+
+# Serve Frontend (Production)
+# We assume the frontend is built into ../frontend/build
+FRONTEND_BUILD_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "frontend", "build")
+# Adjust path logic depending on where main.py is relative to root.
+# In Docker, we might copy them to /app/static. Let's make it robust.
+# Try generic paths:
+POSSIBLE_FE_PATHS = [
+    os.path.join(os.getcwd(), "frontend", "build"),
+    os.path.join(os.getcwd(), "static"),
+    "../frontend/build"
+]
+
+fe_dir = None
+for p in POSSIBLE_FE_PATHS:
+    if os.path.isdir(p):
+        fe_dir = p
+        break
+
+if fe_dir:
+    app.mount("/static", StaticFiles(directory=os.path.join(fe_dir, "static")), name="static")
+
+    # Catch-all for React Router
+    @app.get("/{full_path:path}")
+    async def serve_react(full_path: str):
+        # Allow API calls to pass through
+        if full_path.startswith("api/") or full_path.startswith("download") or full_path.startswith("docs") or full_path.startswith("openapi.json"):
+             return # Let FastAPI handle docs
+        
+        # Check if file exists in root of build (e.g. favicon.ico)
+        requested_file = os.path.join(fe_dir, full_path)
+        if os.path.exists(requested_file) and os.path.isfile(requested_file):
+            return FileResponse(requested_file)
+            
+        # Default to index.html for client-side routing
+        return FileResponse(os.path.join(fe_dir, "index.html"))
+else:
+    print("Warning: Frontend build directory not found. Running API only mode.")
 
 MODEL_CACHE = {}
 
