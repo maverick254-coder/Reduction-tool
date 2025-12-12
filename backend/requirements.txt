@@ -1,0 +1,13 @@
+fastapi
+uvicorn[standard]
+pillow
+python-multipart
+pydantic
+numpy
+opencv-python-headless
+aiofiles
+python-dotenv
+
+ultralytics
+ffmpeg-python
+scipy

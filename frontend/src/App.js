@@ -1,0 +1,240 @@
+import React, { useState } from 'react';
+import Header from './components/Header';
+import Toolbar from './components/Toolbar';
+import CanvasEditor from './components/CanvasEditor';
+import VideoEditor from './components/VideoEditor';
+import { Upload, Download, Wand2, CheckSquare, Settings } from 'lucide-react';
+import SettingsPanel from './components/SettingsPanel';
+import InstructionsUI from './components/InstructionsUI';
+
+function App() {
+  const [asset, setAsset] = useState({ url: null, type: null, id: null });
+  const [redactions, setRedactions] = useState([]);
+  const [tool, setTool] = useState('box');
+  const [redactionVisible, setRedactionVisible] = useState(true);
+  const [detections, setDetections] = useState([]);
+  const [showDetections, setShowDetections] = useState(false);
+  const [consent, setConsent] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [videoData, setVideoData] = useState(null);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showInstructions, setShowInstructions] = useState(false);
+
+  const [detectionSettings, setDetectionSettings] = useState({
+    model_name: 'yolov8n.pt',
+    classes: ['person'],
+    conf_threshold: 0.15,
+    sample_rate: 1,
+    processing_resolution: 640
+  });
+
+  // Upload
+  const handleUpload = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    // Determine type
+    const isVideo = file.type.startsWith('video');
+
+    const form = new FormData();
+    form.append('file', file);
+
+    try {
+      const res = await fetch('http://127.0.0.1:8000/upload', {
+        method: 'POST',
+        body: form,
+      });
+      const data = await res.json();
+      const url = URL.createObjectURL(file);
+
+      setAsset({
+        url,
+        type: isVideo ? 'video' : 'image',
+        id: data.asset_id
+      });
+      setRedactions([]);
+      setDetections([]);
+    } catch (err) {
+      console.error("Upload failed", err);
+      alert("Upload failed");
+    }
+  };
+
+  // Detection
+  const handleDetect = async () => {
+    if (!asset.id || !consent) return;
+    setIsProcessing(true);
+    try {
+      const res = await fetch('http://127.0.0.1:8000/detect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          asset_id: asset.id,
+          ...detectionSettings
+        })
+      });
+      const data = await res.json();
+      if (asset.type === 'video') {
+        if (!data.tracks || data.tracks.length === 0) {
+          alert("No significant tracks found. Try lowering Confidence threshold or selecting more Categories in Settings.");
+        }
+        setVideoData(data);
+        setShowDetections(true);
+      } else {
+        const dets = data.detections || [];
+        if (dets.length === 0) {
+          alert("No objects found. Try lowering Confidence threshold or checking your Categories.");
+        }
+        setDetections(dets);
+        setShowDetections(true);
+      }
+    } catch (err) {
+      alert("Detection failed");
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  // Apply Detections
+  const handleApplyDetections = () => {
+    const newRedactions = detections.map(d => ({
+      type: tool === 'freehand' ? 'box' : tool, // default to current tool or box
+      x1: d.x1, y1: d.y1, x2: d.x2, y2: d.y2
+    }));
+    setRedactions([...redactions, ...newRedactions]);
+    setShowDetections(false);
+    setDetections([]);
+  };
+
+  // Export
+  const handleExport = async () => {
+    if (!asset.id) return;
+    setIsProcessing(true);
+    try {
+      const res = await fetch('http://127.0.0.1:8000/export_image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ asset_id: asset.id, redactions })
+      });
+      const data = await res.json();
+      const win = window.open('http://127.0.0.1:8000' + data.url, '_blank');
+      win.focus();
+    } catch (err) {
+      alert("Export failed");
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  return (
+    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
+      {/* ... header ... */}
+      <Header />
+
+      <main style={{ flex: 1, padding: 24, display: 'flex', flexDirection: 'column', gap: 24 }}>
+
+        <InstructionsUI visible={showInstructions} onClose={() => setShowInstructions(false)} />
+
+        <SettingsPanel
+          settings={detectionSettings}
+          setSettings={setDetectionSettings}
+          visible={showSettings}
+          onClose={() => setShowSettings(false)}
+        />
+
+        {/* ... controls ... */}
+        <div className="glass-panel" style={{ padding: 16, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 16 }}>
+          {/* ... buttons ... */}
+          {/* Copy logic from original but ensuring videoData is handled if needed elsewhere */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+            <label className="btn-secondary">
+              <Upload size={18} />
+              Upload File
+              <input type="file" onChange={handleUpload} style={{ display: 'none' }} accept="image/*,video/*" />
+            </label>
+
+            <div style={{ width: 1, height: 24, background: 'var(--glass-border)' }} />
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+              <input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} />
+              <span style={{ fontSize: 14 }}>Consent to AI Analysis</span>
+            </label>
+
+            <button
+              className="btn-primary"
+              onClick={handleDetect}
+              disabled={!consent || !asset.id || isProcessing}
+            >
+              <Wand2 size={18} />
+              {isProcessing ? 'Processing...' : 'Auto-Detect'}
+            </button>
+
+            <button className="btn-secondary" onClick={() => setShowSettings(!showSettings)}>
+              <Settings size={18} />
+              Settings
+            </button>
+
+            <button className="btn-secondary" onClick={() => setShowInstructions(!showInstructions)}>
+              Help
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <button
+              className="btn-primary"
+              onClick={handleExport}
+              disabled={!asset.id || isProcessing || asset.type === 'video'}
+            >
+              <Download size={18} />
+              Export Image
+            </button>
+          </div>
+        </div>
+
+        {/* content Area */}
+        <div style={{ flex: 1, position: 'relative' }}>
+          {!asset.url && (
+            <div style={{
+              height: '100%', minHeight: 400,
+              display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+              border: '2px dashed var(--glass-border)', borderRadius: 18, color: 'var(--text-secondary)'
+            }}>
+              <Upload size={48} style={{ marginBottom: 16, opacity: 0.5 }} />
+              <p>Upload an image or video to begin</p>
+            </div>
+          )}
+
+          {asset.type === 'image' && (
+            <>
+              <Toolbar
+                tool={tool}
+                setTool={setTool}
+                onUndo={() => setRedactions(r => r.slice(0, -1))}
+                onReset={() => setRedactions([])}
+                canUndo={redactions.length > 0}
+                redactionVisible={redactionVisible}
+                setRedactionVisible={setRedactionVisible}
+              />
+              <CanvasEditor
+                image={asset.url}
+                tool={tool}
+                redactions={redactions}
+                setRedactions={setRedactions}
+                redactionVisible={redactionVisible}
+                detections={detections}
+                showDetections={showDetections}
+              />
+            </>
+          )}
+
+          {asset.type === 'video' && (
+            <VideoEditor videoUrl={asset.url} assetId={asset.id} videoData={videoData} />
+          )}
+        </div>
+
+      </main>
+    </div>
+  );
+}
+
+export default App;

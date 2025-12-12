@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+*.env
+
+# React/Node
+node_modules/
+build/
+dist/
+.env.local
+.npm
+
+# App specific
+storage/
+*.json
+*.mp4
+*.jpg
+*.png
+!frontend/src/logo.png
