@@ -1,3 +1,13 @@
+---
+title: RedactStudio
+emoji: 🎥
+colorFrom: gray
+colorTo: blue
+sdk: docker
+pinned: false
+app_port: 7860
+---
+
 # RedactStudio
 
 A professional, privacy-focused web application for high-performance AI-assisted redaction of images and videos. Built with React, FastAPI, and YOLOv8.
