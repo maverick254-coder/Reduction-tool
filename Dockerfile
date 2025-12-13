@@ -7,14 +7,15 @@ COPY frontend/ ./
 RUN npm run build
 
 # --- Stage 2: Python Runtime ---
-FROM python:3.9-slim
+# --- Stage 2: Python Runtime ---
+FROM python:3.9-bullseye
 WORKDIR /app
 
-# Install runtime dependencies (ffmpeg, opencv libs)
-# We use --no-install-recommends to keep image small and avoid apt issues
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Install runtime dependencies
+# Using full image solves many missing logic/library issues
+RUN apt-get update && apt-get install -y \
     ffmpeg \
-    libgl1-mesa-glx \
+    libgl1 \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Python dependencies
