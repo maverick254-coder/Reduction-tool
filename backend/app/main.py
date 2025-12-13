@@ -74,8 +74,13 @@ if fe_dir:
     @app.get("/{full_path:path}")
     async def serve_react(full_path: str):
         # Allow API calls to pass through
-        if full_path.startswith("api/") or full_path.startswith("download") or full_path.startswith("docs") or full_path.startswith("openapi.json"):
-             return # Let FastAPI handle docs
+        if (full_path.startswith("api/") or 
+            full_path.startswith("download") or 
+            full_path.startswith("docs") or 
+            full_path.startswith("openapi.json") or
+            full_path.startswith("status/") or
+            full_path in ["upload", "detect", "export_image", "redact_video"]):
+             return # Let FastAPI handle API routes
         
         # Check if file exists in root of build (e.g. favicon.ico)
         requested_file = os.path.join(fe_dir, full_path)
