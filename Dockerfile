@@ -41,11 +41,8 @@ RUN mkdir -p /app/storage
 # We will run from /app.
 # So `frontend/build` will be at `/app/frontend/build`. This matches the first check in main.py.
 
-# Expose port (Hugging Face Spaces uses 7860)
-EXPOSE 7860
+# Expose port (Render uses 10000 by default or $PORT)
+EXPOSE 10000
 
 # Run
-# We need to run from proper directory so imports work
-# We run from /app, python module path `backend.app.main`
-# IMPORTANT: Adjust uvicorn to listen on 0.0.0.0 and port 7860
-CMD ["uvicorn", "backend.app.main:app", "--host", "0.0.0.0", "--port", "7860"]
+CMD ["sh", "-c", "uvicorn backend.app.main:app --host 0.0.0.0 --port ${PORT:-10000}"]

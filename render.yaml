@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: redaction-studio
+    env: docker
+    plan: free
+    repo: https://github.com/maverick254-coder/Reduction-tool
+    branch: main
+    dockerFilePath: Dockerfile
+    healthCheckPath: /
+    autoDeploy: true
+    envVars:
+      - key: PORT
+        value: 10000
