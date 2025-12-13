@@ -33,7 +33,9 @@ RUN pip install --no-cache-dir --upgrade pip && \
 
 # Copy backend code
 COPY backend/ ./backend/
-RUN mkdir -p /app/storage
+RUN mkdir -p /app/storage && \
+    mkdir -p /app/settings && \
+    chmod 777 /app/settings
 
 # Copy built frontend from Stage 1
 COPY --from=builder /app/frontend/build /app/frontend/build

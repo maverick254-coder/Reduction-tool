@@ -36,6 +36,15 @@ else:
 
 os.makedirs(STORAGE_DIR, exist_ok=True)
 
+# Ensure YOLO config directory exists and is writable
+yolo_config_dir = os.environ.get('YOLO_CONFIG_DIR', '/tmp/Ultralytics')
+os.makedirs(yolo_config_dir, exist_ok=True)
+# Try to make it writable (may fail on some systems, but that's okay)
+try:
+    os.chmod(yolo_config_dir, 0o777)
+except (OSError, PermissionError):
+    pass  # Ignore if we can't change permissions
+
 app = FastAPI(title="RedactStudio API")
 
 app.add_middleware(
@@ -342,7 +351,8 @@ async def get_status(job_id: str):
         if result and status == 'done':
             # Only return full result when job is complete
             if isinstance(result, dict) and result.get('type') == 'video':
-                # For video, include summary info but limit frame data if too large
+                # For video, return the complete result with all tracks and frames
+                # This ensures tracks are always included when available
                 result_data = {
                     'type': result.get('type'),
                     'asset_id': result.get('asset_id'),
@@ -350,10 +360,12 @@ async def get_status(job_id: str):
                     'width': result.get('width'),
                     'height': result.get('height'),
                     'total_frames': result.get('total_frames'),
-                    'tracks': result.get('tracks', []),
+                    'tracks': result.get('tracks') if 'tracks' in result else [],  # Explicitly check for tracks key
                     'frames': result.get('frames', []),  # Include frames when done
                     'frames_count': len(result.get('frames', []))
                 }
+                # Debug logging
+                print(f"Status endpoint returning video result: tracks={len(result_data.get('tracks', []))}, frames={len(result_data.get('frames', []))}")
             else:
                 result_data = result
         elif result and status != 'done':

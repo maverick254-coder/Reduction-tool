@@ -116,24 +116,39 @@ function App() {
             // Handle result
             if (asset.type === 'video') {
               const result = status.result;
-              const hasTracks = result.tracks && result.tracks.length > 0;
-              const hasFrames = result.frames && result.frames.length > 0;
+              
+              // Debug: log the result to see what we're getting
+              console.log('Detection result:', {
+                hasResult: !!result,
+                hasTracks: !!(result?.tracks),
+                tracksLength: result?.tracks?.length,
+                hasFrames: !!(result?.frames),
+                framesLength: result?.frames?.length,
+                resultKeys: result ? Object.keys(result) : []
+              });
+              
+              const hasTracks = result?.tracks && Array.isArray(result.tracks) && result.tracks.length > 0;
+              const hasFrames = result?.frames && Array.isArray(result.frames) && result.frames.length > 0;
               const totalDetections = hasFrames ? result.frames.reduce((sum, f) => sum + (f.detections?.length || 0), 0) : 0;
               
               if (!hasTracks) {
-                let message = "No tracks found. ";
-                if (totalDetections > 0) {
-                  message += `Detected ${totalDetections} objects across ${result.frames?.length || 0} frames, but they weren't tracked. `;
-                  message += "Try lowering the Confidence threshold (currently " + detectionSettings.conf_threshold + ") or increasing Frame Processing Step.";
+                // Only show warning if there are truly no detections at all
+                // If there are detections but no tracks, that's a tracking issue, not a detection issue
+                if (totalDetections === 0) {
+                  let message = "No objects detected with current settings.\n\n";
+                  message += "Current: Confidence=" + detectionSettings.conf_threshold + ", Categories=" + detectionSettings.classes.join(', ') + "\n\n";
+                  message += "Suggestions:\n";
+                  message += "- Lower Confidence threshold to 0.1 or below\n";
+                  message += "- Add more Categories (People, Vehicles, etc.)\n";
+                  message += "- Try a larger model (Small or Medium)";
+                  
+                  const openSettings = window.confirm(message + "\n\nOpen Settings to adjust?");
+                  if (openSettings) {
+                    setShowSettings(true);
+                  }
                 } else {
-                  message += "No objects detected. ";
-                  message += "Current settings: Confidence=" + detectionSettings.conf_threshold + ", Categories=" + detectionSettings.classes.join(', ') + ". ";
-                  message += "Try:\n- Lowering Confidence threshold to 0.1 or below\n- Adding more Categories (People, Vehicles, etc.)\n- Using a larger model (Small or Medium)";
-                }
-                
-                const openSettings = window.confirm(message + "\n\nOpen Settings to adjust?");
-                if (openSettings) {
-                  setShowSettings(true);
+                  // There are detections but no tracks - this is unusual, just log it
+                  console.warn(`Found ${totalDetections} detections but no tracks were created. This may indicate a tracking issue.`);
                 }
               }
               setVideoData(result);
