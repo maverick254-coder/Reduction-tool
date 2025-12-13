@@ -26,7 +26,14 @@ except ImportError:
     has_yolo = False
     print("YOLO not installed")
 
-STORAGE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'storage'))
+# Robust storage path logic
+# If running in Docker (often implied by existance of /app/storage), use that.
+# Otherwise use local relative path.
+if os.path.exists('/app/storage'):
+    STORAGE_DIR = '/app/storage'
+else:
+    STORAGE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'storage'))
+
 os.makedirs(STORAGE_DIR, exist_ok=True)
 
 app = FastAPI(title="RedactStudio API")
