@@ -174,10 +174,32 @@ export default function VideoEditor({ videoUrl, assetId, videoData }) {
                     track_styles: payload
                 })
             });
+            
+            if (!res.ok) {
+                throw new Error(`Rendering failed: ${res.statusText}`);
+            }
+            
             const data = await res.json();
-            window.open(data.url, '_blank');
+            
+            // Fetch the file as blob and download
+            const fileUrl = data.url.startsWith('http') ? data.url : data.url;
+            const fileRes = await fetch(fileUrl);
+            if (!fileRes.ok) {
+                throw new Error(`Failed to download file: ${fileRes.statusText}`);
+            }
+            
+            const blob = await fileRes.blob();
+            const url = window.URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = data.url.split('/').pop() || 'redacted.mp4';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            window.URL.revokeObjectURL(url);
         } catch (e) {
-            alert("Rendering failed");
+            console.error("Rendering failed", e);
+            alert(`Rendering failed: ${e.message || 'Unknown error'}`);
         } finally {
             setIsRendering(false);
         }

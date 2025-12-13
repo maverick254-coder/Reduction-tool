@@ -173,11 +173,32 @@ function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ asset_id: asset.id, redactions })
       });
+      
+      if (!res.ok) {
+        throw new Error(`Export failed: ${res.statusText}`);
+      }
+      
       const data = await res.json();
-      const win = window.open(data.url, '_blank');
-      win.focus();
+      
+      // Fetch the file as blob and download
+      const fileUrl = data.url.startsWith('http') ? data.url : data.url;
+      const fileRes = await fetch(fileUrl);
+      if (!fileRes.ok) {
+        throw new Error(`Failed to download file: ${fileRes.statusText}`);
+      }
+      
+      const blob = await fileRes.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = data.url.split('/').pop() || 'redacted.jpg';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
     } catch (err) {
-      alert("Export failed");
+      console.error("Export failed", err);
+      alert(`Export failed: ${err.message || 'Unknown error'}`);
     } finally {
       setIsProcessing(false);
     }
