@@ -18,9 +18,17 @@ RUN apt-get update && apt-get install -y \
     libgl1 \
     && rm -rf /var/lib/apt/lists/*
 
+# Set environment variables to fix warnings and configure runtime
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_ROOT_USER_ACTION=ignore \
+    YOLO_CONFIG_DIR=/app/settings
+
 # Install Python dependencies
 COPY backend/requirements.txt backend/requirements.txt
 RUN pip install --no-cache-dir --upgrade pip && \
+    # Install CPU-only PyTorch to save space and memory (Render free tier has no GPU)
+    pip install --no-cache-dir torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu && \
     pip install --no-cache-dir -r backend/requirements.txt
 
 # Copy backend code
