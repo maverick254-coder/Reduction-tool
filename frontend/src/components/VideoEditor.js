@@ -166,7 +166,7 @@ export default function VideoEditor({ videoUrl, assetId, videoData }) {
         }
 
         try {
-            const res = await fetch('http://127.0.0.1:8000/redact_video', {
+            const res = await fetch('/redact_video', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -175,7 +175,7 @@ export default function VideoEditor({ videoUrl, assetId, videoData }) {
                 })
             });
             const data = await res.json();
-            window.open('http://127.0.0.1:8000' + data.url, '_blank');
+            window.open(data.url, '_blank');
         } catch (e) {
             alert("Rendering failed");
         } finally {

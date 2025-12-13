@@ -40,7 +40,7 @@ function App() {
     form.append('file', file);
 
     try {
-      const res = await fetch('http://127.0.0.1:8000/upload', {
+      const res = await fetch('/upload', {
         method: 'POST',
         body: form,
       });
@@ -65,7 +65,7 @@ function App() {
     if (!asset.id || !consent) return;
     setIsProcessing(true);
     try {
-      const res = await fetch('http://127.0.0.1:8000/detect', {
+      const res = await fetch('/detect', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -111,13 +111,13 @@ function App() {
     if (!asset.id) return;
     setIsProcessing(true);
     try {
-      const res = await fetch('http://127.0.0.1:8000/export_image', {
+      const res = await fetch('/export_image', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ asset_id: asset.id, redactions })
       });
       const data = await res.json();
-      const win = window.open('http://127.0.0.1:8000' + data.url, '_blank');
+      const win = window.open(data.url, '_blank');
       win.focus();
     } catch (err) {
       alert("Export failed");
