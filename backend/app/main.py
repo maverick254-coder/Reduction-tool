@@ -324,18 +324,68 @@ async def upload(file: UploadFile = File(...)):
 
 @app.get('/status/{job_id}')
 async def get_status(job_id: str):
-    if job_id not in JOB_STORE:
-        raise HTTPException(status_code=404, detail='Job not found')
-    
-    job = JOB_STORE[job_id]
-    return {
-        'job_id': job_id,
-        'status': job['status'],
-        'progress': job['progress'],
-        'settings': job['settings'],
-        'result': job['result'],
-        'error': job['error']
-    }
+    try:
+        if job_id not in JOB_STORE:
+            raise HTTPException(status_code=404, detail='Job not found')
+        
+        job = JOB_STORE[job_id]
+        
+        # Safely get job data with defaults
+        status = job.get('status', 'unknown')
+        progress = job.get('progress', {'current': 0, 'total': 0})
+        error = job.get('error')
+        result = job.get('result')
+        
+        # For large results (like video detections), only include summary until job is done
+        # This prevents huge JSON responses during polling
+        result_data = None
+        if result and status == 'done':
+            # Only return full result when job is complete
+            if isinstance(result, dict) and result.get('type') == 'video':
+                # For video, include summary info but limit frame data if too large
+                result_data = {
+                    'type': result.get('type'),
+                    'asset_id': result.get('asset_id'),
+                    'fps': result.get('fps'),
+                    'width': result.get('width'),
+                    'height': result.get('height'),
+                    'total_frames': result.get('total_frames'),
+                    'tracks': result.get('tracks', []),
+                    'frames': result.get('frames', []),  # Include frames when done
+                    'frames_count': len(result.get('frames', []))
+                }
+            else:
+                result_data = result
+        elif result and status != 'done':
+            # For in-progress jobs, just indicate result exists but don't send it
+            result_data = {'ready': False}
+        
+        response = {
+            'job_id': job_id,
+            'status': status,
+            'progress': progress,
+            'settings': job.get('settings', {}),
+            'result': result_data,
+            'error': error
+        }
+        
+        return response
+    except HTTPException:
+        raise
+    except Exception as e:
+        import traceback
+        error_trace = traceback.format_exc()
+        print(f"Error in get_status for job {job_id}: {str(e)}")
+        print(error_trace)
+        # Return a safe error response instead of crashing
+        return {
+            'job_id': job_id,
+            'status': 'error',
+            'progress': {'current': 0, 'total': 0},
+            'settings': {},
+            'result': None,
+            'error': f'Error retrieving status: {str(e)}'
+        }
 
 @app.post('/detect')
 async def detect(req: DetectRequest, background_tasks: BackgroundTasks):
@@ -546,6 +596,11 @@ async def download(filename: str):
 if fe_dir:
     @app.get("/{full_path:path}")
     async def serve_react(full_path: str):
+        # Explicitly exclude API routes - these should never reach here
+        api_paths = ['upload', 'detect', 'export_image', 'redact_video', 'download', 'status', 'docs', 'openapi.json', 'api']
+        if any(full_path.startswith(api_path) for api_path in api_paths):
+            raise HTTPException(status_code=404, detail='API route not found')
+        
         # Check if file exists in root of build (e.g. favicon.ico)
         requested_file = os.path.join(fe_dir, full_path)
         if os.path.exists(requested_file) and os.path.isfile(requested_file):
