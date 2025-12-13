@@ -12,15 +12,16 @@ export default function VideoEditor({ videoUrl, assetId, videoData }) {
 
     // Analyze tracks to find start/end times and BEST frame (largest size) for seeking
     const trackMap = React.useMemo(() => {
-        if (!videoData) return {};
+        if (!videoData || !videoData.frames || !Array.isArray(videoData.frames)) return {};
         const map = {};
 
         // Helper to calc area
         const getArea = (d) => (d.x2 - d.x1) * (d.y2 - d.y1);
 
         videoData.frames.forEach(f => {
-            if (!f.detections) return;
+            if (!f || !f.detections || !Array.isArray(f.detections)) return;
             f.detections.forEach(d => {
+                if (!d || d.track_id === undefined) return;
                 const tid = d.track_id;
                 const area = getArea(d);
 
@@ -79,7 +80,9 @@ export default function VideoEditor({ videoUrl, assetId, videoData }) {
             // Assuming sorted.
 
             // Allow sparse frames:
-            const frameData = videoData.frames.find(f => f.frame_idx === frameIdx);
+            const frameData = videoData.frames && Array.isArray(videoData.frames) 
+                ? videoData.frames.find(f => f && f.frame_idx === frameIdx)
+                : null;
 
             if (frameData && frameData.detections) {
                 frameData.detections.forEach(d => {
@@ -265,7 +268,7 @@ export default function VideoEditor({ videoUrl, assetId, videoData }) {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <h3>Detected Tracks</h3>
                     <div style={{ fontSize: 12, opacity: 0.7 }}>
-                        {videoData ? `${videoData.tracks.length} tracks found` : 'No detection data'}
+                        {videoData && videoData.tracks ? `${videoData.tracks.length} tracks found` : 'No detection data'}
                     </div>
                 </div>
 
@@ -279,8 +282,13 @@ export default function VideoEditor({ videoUrl, assetId, videoData }) {
                     display: 'flex', flexDirection: 'column', gap: 8
                 }}>
                     {!videoData && <div style={{ padding: 20, textAlign: 'center', opacity: 0.5 }}>Run Auto-Detect to see tracks</div>}
+                    {videoData && (!videoData.tracks || videoData.tracks.length === 0) && (
+                        <div style={{ padding: 20, textAlign: 'center', opacity: 0.5 }}>
+                            No tracks found. Try adjusting detection settings.
+                        </div>
+                    )}
 
-                    {videoData && videoData.tracks.map(trackId => (
+                    {videoData && videoData.tracks && videoData.tracks.length > 0 && videoData.tracks.map(trackId => (
                         <div key={trackId} style={{
                             padding: 10, background: 'var(--bg-surface)', borderRadius: 6,
                             display: 'flex', alignItems: 'center', justifyContent: 'space-between'

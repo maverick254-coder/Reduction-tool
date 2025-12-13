@@ -146,13 +146,19 @@ function App() {
                   if (openSettings) {
                     setShowSettings(true);
                   }
+                  // Don't set videoData if there are no detections - prevents rendering issues
+                  return; // Exit early to prevent setting invalid videoData
                 } else {
                   // There are detections but no tracks - this is unusual, just log it
                   console.warn(`Found ${totalDetections} detections but no tracks were created. This may indicate a tracking issue.`);
+                  // Still set videoData but with empty tracks - VideoEditor should handle this
                 }
               }
-              setVideoData(result);
-              setShowDetections(true);
+              // Only set videoData if we have valid data
+              if (result && (hasTracks || hasFrames)) {
+                setVideoData(result);
+                setShowDetections(true);
+              }
             } else {
               const dets = status.result.detections || [];
               if (dets.length === 0) {
