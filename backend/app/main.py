@@ -69,26 +69,6 @@ for p in POSSIBLE_FE_PATHS:
 
 if fe_dir:
     app.mount("/static", StaticFiles(directory=os.path.join(fe_dir, "static")), name="static")
-
-    # Catch-all for React Router
-    @app.get("/{full_path:path}")
-    async def serve_react(full_path: str):
-        # Allow API calls to pass through
-        if (full_path.startswith("api/") or 
-            full_path.startswith("download") or 
-            full_path.startswith("docs") or 
-            full_path.startswith("openapi.json") or
-            full_path.startswith("status/") or
-            full_path in ["upload", "detect", "export_image", "redact_video"]):
-             return # Let FastAPI handle API routes
-        
-        # Check if file exists in root of build (e.g. favicon.ico)
-        requested_file = os.path.join(fe_dir, full_path)
-        if os.path.exists(requested_file) and os.path.isfile(requested_file):
-            return FileResponse(requested_file)
-            
-        # Default to index.html for client-side routing
-        return FileResponse(os.path.join(fe_dir, "index.html"))
 else:
     print("Warning: Frontend build directory not found. Running API only mode.")
 
@@ -561,3 +541,15 @@ async def download(filename: str):
     if not os.path.exists(p):
         raise HTTPException(status_code=404, detail='File not found')
     return FileResponse(p, media_type='application/octet-stream', filename=filename)
+
+# Catch-all for React Router - MUST be last route so API routes are matched first
+if fe_dir:
+    @app.get("/{full_path:path}")
+    async def serve_react(full_path: str):
+        # Check if file exists in root of build (e.g. favicon.ico)
+        requested_file = os.path.join(fe_dir, full_path)
+        if os.path.exists(requested_file) and os.path.isfile(requested_file):
+            return FileResponse(requested_file)
+            
+        # Default to index.html for client-side routing
+        return FileResponse(os.path.join(fe_dir, "index.html"))

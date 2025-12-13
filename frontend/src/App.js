@@ -88,6 +88,19 @@ function App() {
       const pollInterval = setInterval(async () => {
         try {
           const statusRes = await fetch(`/status/${data.job_id}`);
+          
+          // Check if response is OK
+          if (!statusRes.ok) {
+            throw new Error(`HTTP ${statusRes.status}: ${statusRes.statusText}`);
+          }
+          
+          // Check content type
+          const contentType = statusRes.headers.get('content-type');
+          if (!contentType || !contentType.includes('application/json')) {
+            const text = await statusRes.text();
+            throw new Error(`Expected JSON but got ${contentType}. Response: ${text.substring(0, 100)}`);
+          }
+          
           const status = await statusRes.json();
 
           // Update progress
@@ -127,7 +140,7 @@ function App() {
           clearInterval(pollInterval);
           setIsProcessing(false);
           setDetectionProgress({ current: 0, total: 0 });
-          alert('Failed to check detection status');
+          alert(`Failed to check detection status: ${pollErr.message}`);
         }
       }, 1000); // Poll every second
 
