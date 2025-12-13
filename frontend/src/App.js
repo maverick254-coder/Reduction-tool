@@ -115,15 +115,37 @@ function App() {
 
             // Handle result
             if (asset.type === 'video') {
-              if (!status.result.tracks || status.result.tracks.length === 0) {
-                alert("No significant tracks found. Try lowering Confidence threshold or selecting more Categories in Settings.");
+              const result = status.result;
+              const hasTracks = result.tracks && result.tracks.length > 0;
+              const hasFrames = result.frames && result.frames.length > 0;
+              const totalDetections = hasFrames ? result.frames.reduce((sum, f) => sum + (f.detections?.length || 0), 0) : 0;
+              
+              if (!hasTracks) {
+                let message = "No tracks found. ";
+                if (totalDetections > 0) {
+                  message += `Detected ${totalDetections} objects across ${result.frames?.length || 0} frames, but they weren't tracked. `;
+                  message += "Try lowering the Confidence threshold (currently " + detectionSettings.conf_threshold + ") or increasing Frame Processing Step.";
+                } else {
+                  message += "No objects detected. ";
+                  message += "Current settings: Confidence=" + detectionSettings.conf_threshold + ", Categories=" + detectionSettings.classes.join(', ') + ". ";
+                  message += "Try:\n- Lowering Confidence threshold to 0.1 or below\n- Adding more Categories (People, Vehicles, etc.)\n- Using a larger model (Small or Medium)";
+                }
+                
+                const openSettings = window.confirm(message + "\n\nOpen Settings to adjust?");
+                if (openSettings) {
+                  setShowSettings(true);
+                }
               }
-              setVideoData(status.result);
+              setVideoData(result);
               setShowDetections(true);
             } else {
               const dets = status.result.detections || [];
               if (dets.length === 0) {
-                alert("No objects found. Try lowering Confidence threshold or checking your Categories.");
+                const message = `No objects found with current settings:\n- Confidence: ${detectionSettings.conf_threshold}\n- Categories: ${detectionSettings.classes.join(', ')}\n\nTry:\n- Lowering Confidence to 0.1 or below\n- Adding more Categories\n- Using a larger model`;
+                const openSettings = window.confirm(message + "\n\nOpen Settings to adjust?");
+                if (openSettings) {
+                  setShowSettings(true);
+                }
               }
               setDetections(dets);
               setShowDetections(true);
