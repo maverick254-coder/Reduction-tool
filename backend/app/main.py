@@ -104,6 +104,210 @@ def get_model(model_name="yolov8n.pt"):
         
     return MODEL_CACHE[model_name]
 
+# Job tracking for async detection
+JOB_STORE = {}  # job_id -> {status, result, progress, settings, error}
+
+def create_job(asset_id: str, settings: dict):
+    job_id = str(uuid.uuid4())
+    JOB_STORE[job_id] = {
+        'status': 'pending',
+        'asset_id': asset_id,
+        'settings': settings,
+        'progress': {'current': 0, 'total': 0},
+        'result': None,
+        'error': None
+    }
+    return job_id
+
+def update_job_progress(job_id: str, current: int, total: int):
+    if job_id in JOB_STORE:
+        JOB_STORE[job_id]['progress'] = {'current': current, 'total': total}
+
+def complete_job(job_id: str, result: dict):
+    if job_id in JOB_STORE:
+        JOB_STORE[job_id]['status'] = 'done'
+        JOB_STORE[job_id]['result'] = result
+
+def fail_job(job_id: str, error: str):
+    if job_id in JOB_STORE:
+        JOB_STORE[job_id]['status'] = 'error'
+        JOB_STORE[job_id]['error'] = error
+
+def run_detection_worker(job_id: str, asset_path: str, req_dict: dict):
+    """Background worker for detection - runs in thread pool"""
+    try:
+        JOB_STORE[job_id]['status'] = 'processing'
+        
+        # Reconstruct request object
+        model_name = req_dict.get('model_name', 'yolov8n.pt')
+        classes = req_dict.get('classes')
+        conf_threshold = req_dict.get('conf_threshold', 0.25)
+        sample_rate = req_dict.get('sample_rate', 1)
+        processing_resolution = req_dict.get('processing_resolution', 640)
+        asset_id = req_dict.get('asset_id')
+        
+        # Load model
+        model = get_model(model_name)
+        if not model:
+            fail_job(job_id, 'YOLO not installed')
+            return
+        
+        ext = os.path.splitext(asset_path)[1].lower()
+        
+        if ext in ['.mp4', '.webm', '.mov', '.avi']:
+            # Video detection logic (extracted from original detect function)
+            result = process_video_detection(
+                job_id, asset_path, model, asset_id,
+                classes, conf_threshold, sample_rate, processing_resolution
+            )
+        else:
+            # Image detection logic
+            result = process_image_detection(
+                asset_path, model, asset_id,
+                classes, conf_threshold
+            )
+        
+        complete_job(job_id, result)
+        
+    except Exception as e:
+        import traceback
+        error_msg = f"{str(e)}\\n{traceback.format_exc()}"
+        fail_job(job_id, error_msg)
+
+def process_video_detection(job_id, found, model, asset_id, classes, conf_threshold, sample_rate, processing_resolution):
+    """Process video detection with progress updates"""
+    # Get video metadata
+    cap = cv2.VideoCapture(found)
+    fps = cap.get(cv2.CAP_PROP_FPS)
+    orig_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    orig_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    cap.release()
+    
+    # Map classes
+    target_classes = [0]
+    if classes:
+        target_classes = []
+        for c in classes:
+            cl = c.lower()
+            if cl in ['people', 'person', 'face', 'head']: 
+                target_classes.append(0)
+            elif cl in ['vehicles', 'vehicle', 'car', 'license plate']:
+                target_classes.extend([1, 2, 3, 5, 7])
+            elif cl in ['screens', 'screen', 'monitor']:
+                target_classes.extend([62, 63, 67])
+            elif c.isdigit():
+                target_classes.append(int(c))
+        target_classes = list(set(target_classes))
+    
+    if not target_classes: target_classes = [0]
+    
+    # Run tracking
+    try:
+        results = model.track(
+            source=found, 
+            stream=True, 
+            persist=True, 
+            classes=target_classes, 
+            tracker="bytetrack.yaml", 
+            conf=conf_threshold,
+            imgsz=processing_resolution,
+            vid_stride=sample_rate,
+            verbose=False
+        )
+    except Exception as e:
+        return {'asset_id': asset_id, 'type': 'video', 'frames': [], 'tracks': [], 'error': str(e)}
+    
+    video_detections = []
+    unique_tracks = set()
+    raw_frames_map = {}
+    curr_frame = 0
+    
+    for r in results:
+        actual_f_idx = curr_frame * sample_rate
+        
+        # Update progress
+        update_job_progress(job_id, actual_f_idx, total_frames)
+        
+        frame_dets = []
+        if r.boxes and r.boxes.id is not None:
+            boxes = r.boxes.xyxy.cpu().numpy()
+            track_ids = r.boxes.id.cpu().numpy()
+            confs = r.boxes.conf.cpu().numpy()
+            clss = r.boxes.cls.cpu().numpy()
+            
+            for box, track_id, conf, cls in zip(boxes, track_ids, confs, clss):
+                unique_tracks.add(int(track_id))
+                d = {
+                    'track_id': int(track_id),
+                    'x1': float(box[0]), 'y1': float(box[1]), 
+                    'x2': float(box[2]), 'y2': float(box[3]),
+                    'conf': float(conf),
+                    'class': int(cls)
+                }
+                frame_dets.append(d)
+        
+        raw_frames_map[actual_f_idx] = frame_dets
+        curr_frame += 1
+    
+    # Build final frames list
+    for f_idx in sorted(raw_frames_map.keys()):
+        video_detections.append({
+            'frame_idx': f_idx,
+            'detections': raw_frames_map[f_idx]
+        })
+    
+    # Save tracks to file
+    tracks_file = found + '.tracks.json'
+    with open(tracks_file, 'w') as tf:
+        json.dump({'frames': video_detections, 'tracks': list(unique_tracks)}, tf)
+    
+    return {
+        'asset_id': asset_id,
+        'type': 'video',
+        'fps': fps,
+        'width': orig_w,
+        'height': orig_h,
+        'total_frames': total_frames,
+        'frames': video_detections,
+        'tracks': list(unique_tracks)
+    }
+
+def process_image_detection(found, model, asset_id, classes, conf_threshold):
+    """Process image detection"""
+    detections = []
+    
+    # Map classes
+    target_classes = [0]
+    if classes:
+        target_classes = []
+        for c in classes:
+            cl = c.lower()
+            if cl in ['people', 'person', 'face', 'head']: 
+                target_classes.append(0)
+            elif cl in ['vehicles', 'vehicle', 'car', 'license plate']:
+                target_classes.extend([1, 2, 3, 5, 7])
+            elif cl in ['screens', 'screen', 'monitor']:
+                target_classes.extend([62, 63, 67])
+            elif c.isdigit():
+                target_classes.append(int(c))
+        target_classes = list(set(target_classes))
+    
+    if not target_classes: target_classes = [0]
+
+    results = model(found, classes=target_classes, conf=conf_threshold) 
+    for r in results:
+        boxes = r.boxes
+        for box in boxes:
+            b = box.xyxy[0].tolist()
+            detections.append({
+                'x1': b[0], 'y1': b[1], 'x2': b[2], 'y2': b[3],
+                'conf': float(box.conf[0]),
+                'class': int(box.cls[0])
+            })
+
+    return {'asset_id': asset_id, 'type': 'image', 'detections': detections}
+
 class DetectRequest(BaseModel):
     asset_id: str
     classes: Optional[List[str]] = None # e.g. ["person", "car"] or indices
@@ -133,245 +337,54 @@ async def upload(file: UploadFile = File(...)):
         shutil.copyfileobj(file.file, f)
     return {'asset_id': asset_id, 'filename': os.path.basename(dest)}
 
-@app.post('/detect')
-async def detect(req: DetectRequest):
-    model = get_model()
-    if not model:
-        return {'asset_id': req.asset_id, 'detections': [], 'note': 'YOLO not installed'}
+@app.get('/status/{job_id}')
+async def get_status(job_id: str):
+    if job_id not in JOB_STORE:
+        raise HTTPException(status_code=404, detail='Job not found')
+    
+    job = JOB_STORE[job_id]
+    return {
+        'job_id': job_id,
+        'status': job['status'],
+        'progress': job['progress'],
+        'settings': job['settings'],
+        'result': job['result'],
+        'error': job['error']
+    }
 
+@app.post('/detect')
+async def detect(req: DetectRequest, background_tasks: BackgroundTasks):
+    # Validate asset exists
     found = None
     for fname in os.listdir(STORAGE_DIR):
         if fname.startswith(req.asset_id):
             found = os.path.join(STORAGE_DIR, fname)
             break
+    
     if not found:
         raise HTTPException(status_code=404, detail='Asset not found')
     
-    # Check if video or image
-    ext = os.path.splitext(found)[1].lower()
-    detections = []
+    # Create job
+    settings = {
+        'model_name': req.model_name,
+        'classes': req.classes,
+        'conf_threshold': req.conf_threshold,
+        'sample_rate': req.sample_rate,
+        'processing_resolution': req.processing_resolution,
+        'asset_id': req.asset_id
+    }
     
-    if ext in ['.mp4', '.webm', '.mov', '.avi']:
-        # Video Tracking
-        print(f"Starting video tracking on {found} with {req.model_name}, step={req.sample_rate}, conf={req.conf_threshold}")
-        
-        # Get video metadata first
-        cap = cv2.VideoCapture(found)
-        fps = cap.get(cv2.CAP_PROP_FPS)
-        orig_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-        orig_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        cap.release()
-        
-        # Map class names to IDs if provided
-        # YOLO COCO: 0=person, 1=bicycle, 2=car, ... 
-        # For MVP we support 'person' (0) and 'all'. If user sends list of names, we map.
-        target_classes = [0] # default person
-        if req.classes:
-            target_classes = []
-            # Improved mapping based on user groups
-            # COCO: 0=person
-            # Vehicles: 1=bicycle, 2=car, 3=motorcycle, 4=airplane, 5=bus, 6=train, 7=truck, 8=boat
-            # Screens: 62=tv, 63=laptop, 67=cell phone
-            
-            for c in req.classes:
-                cl = c.lower()
-                if cl in ['people', 'person', 'face', 'head']: 
-                    target_classes.append(0)
-                elif cl in ['vehicles', 'vehicle', 'car', 'license plate']:
-                    target_classes.extend([1, 2, 3, 5, 7])
-                elif cl in ['screens', 'screen', 'monitor']:
-                    target_classes.extend([62, 63, 67])
-                elif c.isdigit():
-                    target_classes.append(int(c))
-            
-            target_classes = list(set(target_classes)) # unique
-        
-        if not target_classes: target_classes = [0]
-
-        if not target_classes: target_classes = [0]
-
-        # Run Tracking
-        # To optimize speed: imgsz=req.processing_resolution, vid_stride=req.sample_rate
-        # Ultralytics supports vid_stride natively!
-        
-        # Note: If we use vid_stride, we get fewer result frames. We must interpolate for the UI and Redaction.
-        try:
-            results = model.track(
-                source=found, 
-                stream=True, 
-                persist=True, 
-                classes=target_classes, 
-                tracker="bytetrack.yaml", 
-                conf=req.conf_threshold,
-                imgsz=req.processing_resolution,
-                vid_stride=req.sample_rate,
-                verbose=False
-            )
-        except Exception as e:
-            print(f"Tracking error: {e}")
-            # Fallback to standard detect if track fails?
-            return {'asset_id': req.asset_id, 'type': 'video', 'frames': [], 'tracks': [], 'error': str(e)}
-        
-        video_detections = [] 
-        unique_tracks = set()
-        
-        raw_frames_map = {} # frame_idx -> [detections]
-
-        # Iterate results
-        # When using vid_stride, results are returned for the processed frames.
-        # We need to map them back to original frame indices approximately.
-        # Ultralytics results usually don't explicitly say "Original Frame Index" clearly in stream?
-        # Actually they do match the step.
-        
-        curr_frame = 0
-        for r in results:
-            # r.orig_shape is (H, W) or similar
-            # If we used vid_stride, the logic on 'curr_frame' might need care if generator skips.
-            # But typically stream yields 1 result per processed frame.
-            
-            # Actual frame index:
-            # If stride is N, frames 0, N, 2N...
-            actual_f_idx = curr_frame * req.sample_rate 
-            
-            frame_dets = []
-            if r.boxes and r.boxes.id is not None:
-                boxes = r.boxes.xyxy.cpu().numpy() # These are in original image scale usually, even if resized for inference
-                track_ids = r.boxes.id.cpu().numpy()
-                confs = r.boxes.conf.cpu().numpy()
-                clss = r.boxes.cls.cpu().numpy()
-                
-                for box, track_id, conf, cls in zip(boxes, track_ids, confs, clss):
-                    unique_tracks.add(int(track_id))
-                    d = {
-                        'track_id': int(track_id),
-                        'x1': float(box[0]), 'y1': float(box[1]), 
-                        'x2': float(box[2]), 'y2': float(box[3]),
-                        'conf': float(conf),
-                        'class': int(cls)
-                    }
-                    frame_dets.append(d)
-            
-            raw_frames_map[actual_f_idx] = frame_dets
-            curr_frame += 1
-            
-        # Interpolation Logic
-        # We want to fill in the gaps so the frontend has smooth boxes and backend redaction is smooth.
-        # Linear interpolation for boxes.
-        
-        full_frames_list = []
-        
-        # We iterate 0 to total_frames
-        # For each frame i, if we have data, use it.
-        # If not, find prev_key < i and next_key > i.
-        sorted_keys = sorted(raw_frames_map.keys())
-        
-        if not sorted_keys:
-             return {'asset_id': req.asset_id, 'type': 'video', 'frames': [], 'tracks': []}
-
-        # Helper to find neighbors
-        import bisect
-        
-        for f in range(total_frames):
-            if f in raw_frames_map:
-                full_frames_list.append({'frame_idx': f, 'detections': raw_frames_map[f]})
-            else:
-                # Interpolate
-                # Find prev and next
-                idx = bisect.bisect_left(sorted_keys, f)
-                # sorted_keys[idx] is >= f
-                
-                prev_f = sorted_keys[idx-1] if idx > 0 else None
-                next_f = sorted_keys[idx] if idx < len(sorted_keys) else None
-                
-                interp_dets = []
-                
-                if prev_f is not None and next_f is not None:
-                    # We can interpolate overlapping tracks
-                    prev_dets = {d['track_id']: d for d in raw_frames_map[prev_f]}
-                    next_dets = {d['track_id']: d for d in raw_frames_map[next_f]}
-                    
-                    # Calculate ratio
-                    ratio = (f - prev_f) / (next_f - prev_f)
-                    
-                    for tid, pd in prev_dets.items():
-                        if tid in next_dets:
-                            nd = next_dets[tid]
-                            # Lerp
-                            x1 = pd['x1'] + (nd['x1'] - pd['x1']) * ratio
-                            y1 = pd['y1'] + (nd['y1'] - pd['y1']) * ratio
-                            x2 = pd['x2'] + (nd['x2'] - pd['x2']) * ratio
-                            y2 = pd['y2'] + (nd['y2'] - pd['y2']) * ratio
-                            
-                            interp_dets.append({
-                                'track_id': tid,
-                                'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2,
-                                'conf': pd['conf'], # legacy
-                                'class': pd['class']
-                            })
-                
-                # If we are at the tail or head, we might just carry over (nearest neighbor) or leave empty?
-                # Simple approach: Nearest Neighbor if one side missing (or just copy)
-                elif prev_f is not None:
-                     interp_dets = raw_frames_map[prev_f] # Hold last known position
-                elif next_f is not None:
-                     interp_dets = raw_frames_map[next_f] # Hold first known position
-                     
-                full_frames_list.append({'frame_idx': f, 'detections': interp_dets})
-        
-        # Save tracks to Cache
-        cache_path = found + '.tracks.json'
-        with open(cache_path, 'w') as f:
-            json.dump({
-                'frames': full_frames_list,
-                'tracks': list(unique_tracks),
-                'fps': fps,
-                'total_frames': total_frames,
-                'width': orig_w,
-                'height': orig_h
-            }, f)
-            
-        return {
-            'asset_id': req.asset_id, 
-            'type': 'video',
-            'frames': full_frames_list,
-            'tracks': list(unique_tracks),
-            'total_frames': total_frames,
-            'fps': fps
-        }
-
-    else:
-        # Image Detection
-        # Use same target classes
-        target_classes = [0]
-        if req.classes:
-            target_classes = []
-            for c in req.classes:
-                cl = c.lower()
-                if cl in ['people', 'person', 'face', 'head']: 
-                    target_classes.append(0)
-                elif cl in ['vehicles', 'vehicle', 'car', 'license plate']:
-                    target_classes.extend([1, 2, 3, 5, 7])
-                elif cl in ['screens', 'screen', 'monitor']:
-                    target_classes.extend([62, 63, 67])
-                elif c.isdigit():
-                    target_classes.append(int(c))
-            target_classes = list(set(target_classes))
-        
-        if not target_classes: target_classes = [0]
-
-        results = model(found, classes=target_classes, conf=req.conf_threshold) 
-        for r in results:
-            boxes = r.boxes
-            for box in boxes:
-                b = box.xyxy[0].tolist()
-                detections.append({
-                    'x1': b[0], 'y1': b[1], 'x2': b[2], 'y2': b[3],
-                    'conf': float(box.conf[0]),
-                    'class': int(box.cls[0])
-                })
-
-        return {'asset_id': req.asset_id, 'type': 'image', 'detections': detections}
+    job_id = create_job(req.asset_id, settings)
+    
+    # Schedule background task
+    background_tasks.add_task(run_detection_worker, job_id, found, settings)
+    
+    # Return immediately with job_id
+    return {
+        'job_id': job_id,
+        'status': 'pending',
+        'message': 'Detection started. Poll /status/{job_id} for progress.'
+    }
 
 @app.post('/export_image')
 async def export_image(req: ExportImageRequest):

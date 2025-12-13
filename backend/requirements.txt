@@ -1,13 +1,15 @@
-fastapi
-uvicorn[standard]
-pillow
-python-multipart
-pydantic
-numpy
-opencv-python-headless
-aiofiles
-python-dotenv
+fastapi>=0.104.0
+uvicorn[standard]>=0.24.0
+pillow>=10.0.0
+python-multipart>=0.0.6
+pydantic>=2.0.0
+numpy>=1.24.0
+opencv-python-headless>=4.8.0
+aiofiles>=23.0.0
+python-dotenv>=1.0.0
 
-ultralytics
-ffmpeg-python
-scipy
+# ML/Video processing
+ultralytics>=8.0.0
+lap>=0.5.12
+ffmpeg-python>=0.2.0
+scipy>=1.11.0
