@@ -28,6 +28,8 @@ function App() {
     processing_resolution: 640
   });
 
+  const [detectionProgress, setDetectionProgress] = useState({ current: 0, total: 0 });
+
   // Upload
   const handleUpload = async (e) => {
     const file = e.target.files[0];
@@ -60,11 +62,14 @@ function App() {
     }
   };
 
-  // Detection
+  // Detection with async job polling
   const handleDetect = async () => {
     if (!asset.id || !consent) return;
     setIsProcessing(true);
+    setDetectionProgress({ current: 0, total: 0 });
+
     try {
+      // Start detection job
       const res = await fetch('/detect', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -74,24 +79,63 @@ function App() {
         })
       });
       const data = await res.json();
-      if (asset.type === 'video') {
-        if (!data.tracks || data.tracks.length === 0) {
-          alert("No significant tracks found. Try lowering Confidence threshold or selecting more Categories in Settings.");
-        }
-        setVideoData(data);
-        setShowDetections(true);
-      } else {
-        const dets = data.detections || [];
-        if (dets.length === 0) {
-          alert("No objects found. Try lowering Confidence threshold or checking your Categories.");
-        }
-        setDetections(dets);
-        setShowDetections(true);
+
+      if (!data.job_id) {
+        throw new Error('No job_id returned');
       }
+
+      // Poll for status
+      const pollInterval = setInterval(async () => {
+        try {
+          const statusRes = await fetch(`/status/${data.job_id}`);
+          const status = await statusRes.json();
+
+          // Update progress
+          if (status.progress) {
+            setDetectionProgress(status.progress);
+          }
+
+          if (status.status === 'done' && status.result) {
+            clearInterval(pollInterval);
+            setIsProcessing(false);
+            setDetectionProgress({ current: 0, total: 0 });
+
+            // Handle result
+            if (asset.type === 'video') {
+              if (!status.result.tracks || status.result.tracks.length === 0) {
+                alert("No significant tracks found. Try lowering Confidence threshold or selecting more Categories in Settings.");
+              }
+              setVideoData(status.result);
+              setShowDetections(true);
+            } else {
+              const dets = status.result.detections || [];
+              if (dets.length === 0) {
+                alert("No objects found. Try lowering Confidence threshold or checking your Categories.");
+              }
+              setDetections(dets);
+              setShowDetections(true);
+            }
+          } else if (status.status === 'error') {
+            clearInterval(pollInterval);
+            setIsProcessing(false);
+            setDetectionProgress({ current: 0, total: 0 });
+            alert(`Detection failed: ${status.error || 'Unknown error'}`);
+          }
+          // If status is 'pending' or 'processing', keep polling
+        } catch (pollErr) {
+          console.error('Polling error:', pollErr);
+          clearInterval(pollInterval);
+          setIsProcessing(false);
+          setDetectionProgress({ current: 0, total: 0 });
+          alert('Failed to check detection status');
+        }
+      }, 1000); // Poll every second
+
     } catch (err) {
-      alert("Detection failed");
-    } finally {
+      console.error('Detection start failed:', err);
+      alert("Detection failed to start");
       setIsProcessing(false);
+      setDetectionProgress({ current: 0, total: 0 });
     }
   };
 
@@ -166,7 +210,11 @@ function App() {
               disabled={!consent || !asset.id || isProcessing}
             >
               <Wand2 size={18} />
-              {isProcessing ? 'Processing...' : 'Auto-Detect'}
+              {isProcessing
+                ? (detectionProgress.total > 0
+                  ? `Processing... ${Math.round((detectionProgress.current / detectionProgress.total) * 100)}%`
+                  : 'Processing...')
+                : 'Auto-Detect'}
             </button>
 
             <button className="btn-secondary" onClick={() => setShowSettings(!showSettings)}>
