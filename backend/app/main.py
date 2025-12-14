@@ -165,7 +165,7 @@ def run_detection_worker(job_id: str, asset_path: str, req_dict: dict):
         
     except Exception as e:
         import traceback
-        error_msg = f"{str(e)}\\n{traceback.format_exc()}"
+        error_msg = f"{str(e)}\n{traceback.format_exc()}"
         fail_job(job_id, error_msg)
 
 def process_video_detection(job_id, found, model, asset_id, classes, conf_threshold, sample_rate, processing_resolution):
@@ -253,8 +253,13 @@ def process_video_detection(job_id, found, model, asset_id, classes, conf_thresh
     
     # Save tracks to file
     tracks_file = found + '.tracks.json'
+    # Ensure tracks are integers for JSON serialization
+    tracks_list = [int(t) for t in unique_tracks]
     with open(tracks_file, 'w') as tf:
-        json.dump({'frames': video_detections, 'tracks': list(unique_tracks)}, tf)
+        json.dump({'frames': video_detections, 'tracks': tracks_list}, tf)
+    
+    # Ensure tracks are integers
+    tracks_list = [int(t) for t in unique_tracks]
     
     return {
         'asset_id': asset_id,
@@ -264,7 +269,7 @@ def process_video_detection(job_id, found, model, asset_id, classes, conf_thresh
         'height': orig_h,
         'total_frames': total_frames,
         'frames': video_detections,
-        'tracks': list(unique_tracks)
+        'tracks': tracks_list
     }
 
 def process_image_detection(found, model, asset_id, classes, conf_threshold):
@@ -353,6 +358,14 @@ async def get_status(job_id: str):
             if isinstance(result, dict) and result.get('type') == 'video':
                 # For video, return the complete result with all tracks and frames
                 # This ensures tracks are always included when available
+                tracks = result.get('tracks', [])
+                frames = result.get('frames', [])
+                # Ensure tracks and frames are lists
+                if not isinstance(tracks, list):
+                    tracks = []
+                if not isinstance(frames, list):
+                    frames = []
+                    
                 result_data = {
                     'type': result.get('type'),
                     'asset_id': result.get('asset_id'),
@@ -360,12 +373,12 @@ async def get_status(job_id: str):
                     'width': result.get('width'),
                     'height': result.get('height'),
                     'total_frames': result.get('total_frames'),
-                    'tracks': result.get('tracks') if 'tracks' in result else [],  # Explicitly check for tracks key
-                    'frames': result.get('frames', []),  # Include frames when done
-                    'frames_count': len(result.get('frames', []))
+                    'tracks': tracks,
+                    'frames': frames,
+                    'frames_count': len(frames)
                 }
                 # Debug logging
-                print(f"Status endpoint returning video result: tracks={len(result_data.get('tracks', []))}, frames={len(result_data.get('frames', []))}")
+                print(f"Status endpoint returning video result: tracks={len(tracks)}, frames={len(frames)}")
             else:
                 result_data = result
         elif result and status != 'done':
@@ -537,9 +550,13 @@ async def redact_video(req: RedactVideoRequest):
         detections = cached_frames.get(frame_idx, [])
              
         for det in detections:
-             tid = det['track_id']
-             if tid in req.track_styles:
-                 style = req.track_styles[tid]
+             tid = det.get('track_id')
+             if tid is None:
+                 continue
+             # Handle both string and int keys from frontend
+             tid_int = int(tid) if isinstance(tid, (str, float)) else tid
+             if tid_int in req.track_styles:
+                 style = req.track_styles[tid_int]
                  x1, y1, x2, y2 = int(det['x1']), int(det['y1']), int(det['x2']), int(det['y2'])
                  
                  # Clamp
@@ -589,7 +606,21 @@ async def redact_video(req: RedactVideoRequest):
         final_out_path
     ]
     
-    subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+        if result.returncode != 0:
+            # If ffmpeg fails, just use the video without audio
+            print(f"FFmpeg audio merge failed: {result.stderr.decode()}, using video without audio")
+            shutil.copy2(temp_out_path, final_out_path)
+    except subprocess.TimeoutExpired:
+        print("FFmpeg timed out, using video without audio")
+        shutil.copy2(temp_out_path, final_out_path)
+    except FileNotFoundError:
+        print("FFmpeg not found, using video without audio")
+        shutil.copy2(temp_out_path, final_out_path)
+    except Exception as e:
+        print(f"FFmpeg error: {str(e)}, using video without audio")
+        shutil.copy2(temp_out_path, final_out_path)
     
     # Cleanup temp
     if os.path.exists(temp_out_path):

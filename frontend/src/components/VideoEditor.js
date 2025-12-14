@@ -86,7 +86,9 @@ export default function VideoEditor({ videoUrl, assetId, videoData }) {
 
             if (frameData && frameData.detections) {
                 frameData.detections.forEach(d => {
-                    const style = trackStyles[d.track_id];
+                    // Ensure track_id is consistent (convert to string for state key lookup)
+                    const trackIdKey = String(d.track_id || '');
+                    const style = trackStyles[trackIdKey];
 
                     const x = d.x1;
                     const y = d.y1;
@@ -112,7 +114,8 @@ export default function VideoEditor({ videoUrl, assetId, videoData }) {
                         }
                     } else {
                         // Just a bounding box
-                        const isSelected = selectedTrackId === d.track_id;
+                        const trackIdNum = typeof d.track_id === 'string' ? parseInt(d.track_id, 10) : d.track_id;
+                        const isSelected = selectedTrackId === trackIdNum;
                         ctx.strokeStyle = isSelected ? 'cyan' : '#00ff00';
                         ctx.lineWidth = isSelected ? 4 : 2;
                         if (isSelected) ctx.setLineDash([5, 5]);
@@ -126,7 +129,7 @@ export default function VideoEditor({ videoUrl, assetId, videoData }) {
                         ctx.fillRect(x, y - 20, isSelected ? 60 : 40, 20);
                         ctx.fillStyle = 'black';
                         ctx.font = isSelected ? 'bold 12px sans-serif' : '10px sans-serif';
-                        ctx.fillText(`ID: ${d.track_id}`, x + 4, y - 6);
+                        ctx.fillText(`ID: ${trackIdNum}`, x + 4, y - 6);
                     }
                     ctx.restore();
                 });
@@ -154,11 +157,15 @@ export default function VideoEditor({ videoUrl, assetId, videoData }) {
         if (!assetId) return;
         setIsRendering(true);
 
-        // Filter out 'none' styles
+        // Filter out 'none' styles and convert string keys to integers for backend
         const payload = {};
         for (const [tid, style] of Object.entries(trackStyles)) {
             if (style && style !== 'none') {
-                payload[tid] = style;
+                // Convert string track ID to integer for backend
+                const trackIdInt = typeof tid === 'string' ? parseInt(tid, 10) : tid;
+                if (!isNaN(trackIdInt)) {
+                    payload[trackIdInt] = style;
+                }
             }
         }
 
@@ -179,16 +186,21 @@ export default function VideoEditor({ videoUrl, assetId, videoData }) {
             });
             
             if (!res.ok) {
-                throw new Error(`Rendering failed: ${res.statusText}`);
+                const errorText = await res.text();
+                throw new Error(`Rendering failed: ${res.status} ${res.statusText}. ${errorText}`);
             }
             
             const data = await res.json();
+            
+            if (!data.url) {
+                throw new Error('No download URL returned from server');
+            }
             
             // Fetch the file as blob and download
             const fileUrl = data.url.startsWith('http') ? data.url : data.url;
             const fileRes = await fetch(fileUrl);
             if (!fileRes.ok) {
-                throw new Error(`Failed to download file: ${fileRes.statusText}`);
+                throw new Error(`Failed to download file: ${fileRes.status} ${fileRes.statusText}`);
             }
             
             const blob = await fileRes.blob();
@@ -288,46 +300,51 @@ export default function VideoEditor({ videoUrl, assetId, videoData }) {
                         </div>
                     )}
 
-                    {videoData && videoData.tracks && videoData.tracks.length > 0 && videoData.tracks.map(trackId => (
-                        <div key={trackId} style={{
-                            padding: 10, background: 'var(--bg-surface)', borderRadius: 6,
-                            display: 'flex', alignItems: 'center', justifyContent: 'space-between'
-                        }}>
-                            <div
-                                style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', flex: 1 }}
-                                onClick={() => jumpToTrack(trackId)}
-                            >
-                                <div style={{
-                                    width: 10, height: 10, borderRadius: '50%',
-                                    background: selectedTrackId === trackId ? 'cyan' : '#00ff00',
-                                    boxShadow: selectedTrackId === trackId ? '0 0 8px cyan' : 'none'
-                                }}></div>
-                                <span style={{ fontWeight: 500, color: selectedTrackId === trackId ? 'cyan' : 'inherit' }}>
-                                    Track {trackId}
-                                </span>
-                                <span style={{ fontSize: 10, color: 'var(--text-secondary)' }}>
-                                    (Click to view)
-                                </span>
-                            </div>
+                    {videoData && videoData.tracks && videoData.tracks.length > 0 && videoData.tracks.map(trackId => {
+                        // Ensure trackId is consistent (convert to number for comparison)
+                        const trackIdNum = typeof trackId === 'string' ? parseInt(trackId, 10) : trackId;
+                        const trackIdKey = String(trackId); // Use string as key for state
+                        return (
+                            <div key={trackIdKey} style={{
+                                padding: 10, background: 'var(--bg-surface)', borderRadius: 6,
+                                display: 'flex', alignItems: 'center', justifyContent: 'space-between'
+                            }}>
+                                <div
+                                    style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', flex: 1 }}
+                                    onClick={() => jumpToTrack(trackIdNum)}
+                                >
+                                    <div style={{
+                                        width: 10, height: 10, borderRadius: '50%',
+                                        background: selectedTrackId === trackIdNum ? 'cyan' : '#00ff00',
+                                        boxShadow: selectedTrackId === trackIdNum ? '0 0 8px cyan' : 'none'
+                                    }}></div>
+                                    <span style={{ fontWeight: 500, color: selectedTrackId === trackIdNum ? 'cyan' : 'inherit' }}>
+                                        Track {trackIdNum}
+                                    </span>
+                                    <span style={{ fontSize: 10, color: 'var(--text-secondary)' }}>
+                                        (Click to view)
+                                    </span>
+                                </div>
 
-                            <select
-                                value={trackStyles[trackId] || 'none'}
-                                onChange={e => setTrackStyles(s => ({ ...s, [trackId]: e.target.value }))}
-                                style={{
-                                    background: 'var(--glass-bg)',
-                                    border: '1px solid var(--glass-border)',
-                                    padding: '4px 8px',
-                                    borderRadius: 4,
-                                    color: 'white'
-                                }}
-                            >
-                                <option value="none">Ignore</option>
-                                <option value="box">Black Box</option>
-                                <option value="blur">Blur</option>
-                                <option value="pixelate">Pixelate</option>
-                            </select>
-                        </div>
-                    ))}
+                                <select
+                                    value={trackStyles[trackIdKey] || 'none'}
+                                    onChange={e => setTrackStyles(s => ({ ...s, [trackIdKey]: e.target.value }))}
+                                    style={{
+                                        background: 'var(--glass-bg)',
+                                        border: '1px solid var(--glass-border)',
+                                        padding: '4px 8px',
+                                        borderRadius: 4,
+                                        color: 'white'
+                                    }}
+                                >
+                                    <option value="none">Ignore</option>
+                                    <option value="box">Black Box</option>
+                                    <option value="blur">Blur</option>
+                                    <option value="pixelate">Pixelate</option>
+                                </select>
+                            </div>
+                        );
+                    })}
                 </div>
 
                 <button

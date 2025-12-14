@@ -46,6 +46,12 @@ function App() {
         method: 'POST',
         body: form,
       });
+      
+      if (!res.ok) {
+        const errorText = await res.text();
+        throw new Error(`Upload failed: ${res.status} ${res.statusText}. ${errorText}`);
+      }
+      
       const data = await res.json();
       const url = URL.createObjectURL(file);
 
@@ -58,7 +64,7 @@ function App() {
       setDetections([]);
     } catch (err) {
       console.error("Upload failed", err);
-      alert("Upload failed");
+      alert(`Upload failed: ${err.message || 'Unknown error'}`);
     }
   };
 
@@ -78,10 +84,16 @@ function App() {
           ...detectionSettings
         })
       });
+      
+      if (!res.ok) {
+        const errorText = await res.text();
+        throw new Error(`Detection start failed: ${res.status} ${res.statusText}. ${errorText}`);
+      }
+      
       const data = await res.json();
 
       if (!data.job_id) {
-        throw new Error('No job_id returned');
+        throw new Error('No job_id returned from server');
       }
 
       // Poll for status
@@ -117,6 +129,11 @@ function App() {
             if (asset.type === 'video') {
               const result = status.result;
               
+              // Validate result structure
+              if (!result || typeof result !== 'object') {
+                throw new Error('Invalid result format received from server');
+              }
+              
               // Debug: log the result to see what we're getting
               console.log('Detection result:', {
                 hasResult: !!result,
@@ -127,9 +144,13 @@ function App() {
                 resultKeys: result ? Object.keys(result) : []
               });
               
-              const hasTracks = result?.tracks && Array.isArray(result.tracks) && result.tracks.length > 0;
-              const hasFrames = result?.frames && Array.isArray(result.frames) && result.frames.length > 0;
-              const totalDetections = hasFrames ? result.frames.reduce((sum, f) => sum + (f.detections?.length || 0), 0) : 0;
+              // Ensure tracks and frames are arrays
+              const tracks = Array.isArray(result.tracks) ? result.tracks : [];
+              const frames = Array.isArray(result.frames) ? result.frames : [];
+              
+              const hasTracks = tracks.length > 0;
+              const hasFrames = frames.length > 0;
+              const totalDetections = hasFrames ? frames.reduce((sum, f) => sum + (Array.isArray(f.detections) ? f.detections.length : 0), 0) : 0;
               
               if (!hasTracks) {
                 // Only show warning if there are truly no detections at all
@@ -156,11 +177,18 @@ function App() {
               }
               // Only set videoData if we have valid data
               if (result && (hasTracks || hasFrames)) {
-                setVideoData(result);
+                // Ensure tracks is always an array
+                const normalizedResult = {
+                  ...result,
+                  tracks: tracks,
+                  frames: frames
+                };
+                setVideoData(normalizedResult);
                 setShowDetections(true);
               }
             } else {
-              const dets = status.result.detections || [];
+              // Image detection
+              const dets = Array.isArray(status.result?.detections) ? status.result.detections : [];
               if (dets.length === 0) {
                 const message = `No objects found with current settings:\n- Confidence: ${detectionSettings.conf_threshold}\n- Categories: ${detectionSettings.classes.join(', ')}\n\nTry:\n- Lowering Confidence to 0.1 or below\n- Adding more Categories\n- Using a larger model`;
                 const openSettings = window.confirm(message + "\n\nOpen Settings to adjust?");
@@ -218,10 +246,15 @@ function App() {
       });
       
       if (!res.ok) {
-        throw new Error(`Export failed: ${res.statusText}`);
+        const errorText = await res.text();
+        throw new Error(`Export failed: ${res.status} ${res.statusText}. ${errorText}`);
       }
       
       const data = await res.json();
+      
+      if (!data.url) {
+        throw new Error('No download URL returned from server');
+      }
       
       // Fetch the file as blob and download
       const fileUrl = data.url.startsWith('http') ? data.url : data.url;
