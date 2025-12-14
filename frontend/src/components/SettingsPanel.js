@@ -53,22 +53,36 @@ export default function SettingsPanel({
                             { id: 'vehicles', label: 'Vehicles / License Plates' },
                             { id: 'screens', label: 'Screens / Monitors' },
                             { id: 'logos', label: 'Logos (Signatures)', disabled: true }
-                        ].map(opt => (
-                            <label key={opt.id} style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: opt.disabled ? 'not-allowed' : 'pointer', opacity: opt.disabled ? 0.5 : 1 }}>
-                                <input
-                                    type="checkbox"
-                                    checked={settings.classes.includes(opt.id) || (opt.id === 'people' && settings.classes.includes('person'))}
-                                    onChange={(e) => {
-                                        const newClasses = e.target.checked
-                                            ? [...settings.classes, opt.id]
-                                            : settings.classes.filter(c => c !== opt.id);
-                                        handleChange('classes', newClasses);
-                                    }}
-                                    disabled={opt.disabled}
-                                />
-                                <span>{opt.label}</span>
-                            </label>
-                        ))}
+                        ].map(opt => {
+                            // Map 'people' to 'person' for backend compatibility
+                            const backendId = opt.id === 'people' ? 'person' : opt.id;
+                            const isChecked = settings.classes.includes(opt.id) || settings.classes.includes(backendId);
+                            
+                            return (
+                                <label key={opt.id} style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: opt.disabled ? 'not-allowed' : 'pointer', opacity: opt.disabled ? 0.5 : 1 }}>
+                                    <input
+                                        type="checkbox"
+                                        checked={isChecked}
+                                        onChange={(e) => {
+                                            let newClasses;
+                                            if (e.target.checked) {
+                                                // Add the backend-compatible ID, avoid duplicates
+                                                newClasses = [...settings.classes];
+                                                if (!newClasses.includes(backendId) && !newClasses.includes(opt.id)) {
+                                                    newClasses.push(backendId);
+                                                }
+                                            } else {
+                                                // Remove both 'people' and 'person' to ensure it's fully removed
+                                                newClasses = settings.classes.filter(c => c !== opt.id && c !== backendId);
+                                            }
+                                            handleChange('classes', newClasses);
+                                        }}
+                                        disabled={opt.disabled}
+                                    />
+                                    <span>{opt.label}</span>
+                                </label>
+                            );
+                        })}
                     </div>
                 </div>
 
