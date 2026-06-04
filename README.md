@@ -55,7 +55,7 @@ A professional, privacy-focused web application for high-performance AI-assisted
 cd backend
 # Create virtual environment (optional but recommended)
 python -m venv .venv
-# Activate: .venv\Scripts\activate (Windows) or source .venv/bin/activate (Mac/Linux)
+# Activate: .venv\Scripts\activate (cmd) or .\.venv\Scripts\Activate.ps1 (powershell)   or source .venv/bin/activate (Mac/Linux)
 
 # Install dependencies
 pip install -r requirements.txt
